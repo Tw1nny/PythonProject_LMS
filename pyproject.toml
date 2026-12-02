@@ -13,6 +13,7 @@ dependencies = [
     "python-dotenv>=1.0,<2.0",
     "pillow>=11.0,<13.0",
     "django-filter (>=26.2,<27.0)",
+    "djangorestframework-simplejwt (>=5.3,<6.0)",
 ]
 
 [tool.poetry]
