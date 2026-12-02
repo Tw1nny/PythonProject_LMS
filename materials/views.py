@@ -4,38 +4,81 @@ CRUD учебных материалов.
 - Курсы — ViewSet (CourseViewSet): список, создание, просмотр,
   изменение и удаление через один класс и роутер.
 - Уроки — Generic-классы: отдельный класс на каждое действие.
+
+Права доступа (users/permissions.py):
+- все эндпоинты требуют авторизации (IsAuthenticated задан в настройках);
+- создавать и удалять курсы и уроки модераторам нельзя (~IsModer);
+- изменять и просматривать чужие материалы могут модераторы (IsModer | IsOwner);
+- обычный пользователь видит и меняет только свои курсы и уроки (IsOwner),
+  в списках выборка ограничена его объектами (get_queryset).
+
+При создании владельцем становится авторизованный пользователь (perform_create).
 """
 
 from rest_framework import generics, viewsets
+from rest_framework.permissions import IsAuthenticated
 
 from materials.models import Course, Lesson
 from materials.serializers import CourseSerializer, LessonSerializer
+from users.permissions import IsModer, IsOwner
 
 
 class CourseViewSet(viewsets.ModelViewSet):
-    # prefetch_related — уроки всех курсов загружаются одним запросом
-    queryset = Course.objects.prefetch_related("lessons")
     serializer_class = CourseSerializer
+
+    def get_queryset(self):
+        # prefetch_related — уроки всех курсов загружаются одним запросом
+        queryset = Course.objects.prefetch_related("lessons")
+        if self.request.user.groups.filter(name="Модераторы").exists():
+            return queryset  # модератор видит все курсы
+        return queryset.filter(owner=self.request.user)
+
+    def get_permissions(self):
+        if self.action == "create":
+            self.permission_classes = [IsAuthenticated, ~IsModer]
+        elif self.action == "destroy":
+            self.permission_classes = [IsAuthenticated, ~IsModer, IsOwner]
+        elif self.action in ("retrieve", "update", "partial_update"):
+            self.permission_classes = [IsAuthenticated, IsModer | IsOwner]
+        else:
+            self.permission_classes = [IsAuthenticated]
+        return [permission() for permission in self.permission_classes]
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user)
 
 
 class LessonListAPIView(generics.ListAPIView):
-    queryset = Lesson.objects.all()
     serializer_class = LessonSerializer
+
+    def get_queryset(self):
+        queryset = Lesson.objects.all()
+        if self.request.user.groups.filter(name="Модераторы").exists():
+            return queryset  # модератор видит все уроки
+        return queryset.filter(owner=self.request.user)
 
 
 class LessonCreateAPIView(generics.CreateAPIView):
     serializer_class = LessonSerializer
+    permission_classes = [IsAuthenticated, ~IsModer]  # модератор не создаёт уроки
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user)
 
 
 class LessonRetrieveAPIView(generics.RetrieveAPIView):
     queryset = Lesson.objects.all()
     serializer_class = LessonSerializer
+    permission_classes = [IsAuthenticated, IsModer | IsOwner]
 
 
 class LessonUpdateAPIView(generics.UpdateAPIView):
     queryset = Lesson.objects.all()
     serializer_class = LessonSerializer
+    permission_classes = [IsAuthenticated, IsModer | IsOwner]
 
 
 class LessonDestroyAPIView(generics.DestroyAPIView):
     queryset = Lesson.objects.all()
+    # удалять урок может только его владелец, модератору удаление запрещено
+    permission_classes = [IsAuthenticated, ~IsModer, IsOwner]

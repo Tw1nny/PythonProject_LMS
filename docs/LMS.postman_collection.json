@@ -12,6 +12,97 @@
   ],
   "item": [
     {
+      "name": "Авторизация (JWT)",
+      "item": [
+        {
+          "name": "Регистрация",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/users/register/",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"new@example.com\",\n  \"password\": \"Str0ng-Pass-2026\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Вход (получить access + refresh)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/users/login/",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"new@example.com\",\n  \"password\": \"Str0ng-Pass-2026\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "if (data.access) pm.collectionVariables.set(\"access_token\", data.access);",
+                  "if (data.refresh) pm.collectionVariables.set(\"refresh_token\", data.refresh);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Обновить access-токен",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/users/token/refresh/",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh\": \"{{refresh_token}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "if (data.access) pm.collectionVariables.set(\"access_token\", data.access);",
+                  "if (data.refresh) pm.collectionVariables.set(\"refresh_token\", data.refresh);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Курсы (ViewSet)",
       "item": [
         {
@@ -448,6 +539,13 @@
               ]
             }
           }
+        },
+        {
+          "name": "Удалить свой профиль",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/users/101/"
+          }
         }
       ]
     },
@@ -646,5 +744,15 @@
         }
       ]
     }
-  ]
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  }
 }

@@ -51,6 +51,20 @@ class PaymentHistorySerializer(PaymentSerializer):
         )
 
 
+class RegisterSerializer(serializers.ModelSerializer):
+    """Регистрация: email (уникальность проверяется), пароль хешируется при создании."""
+
+    password = serializers.CharField(write_only=True, min_length=8)
+
+    class Meta:
+        model = User
+        fields = ("id", "email", "password", "first_name", "last_name", "phone", "city", "avatar")
+        read_only_fields = ("id",)
+
+    def create(self, validated_data):
+        return User.objects.create_user(**validated_data)
+
+
 class UserSerializer(serializers.ModelSerializer):
     """Профиль пользователя. Пароль и служебные поля прав не выводятся и не меняются."""
 
@@ -58,6 +72,15 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ("id", "email", "first_name", "last_name", "phone", "city", "avatar", "date_joined")
         read_only_fields = ("id", "date_joined")
+
+
+class UserPublicSerializer(serializers.ModelSerializer):
+    """Чужой профиль: только общая информация — без фамилии и истории платежей."""
+
+    class Meta:
+        model = User
+        fields = ("id", "email", "first_name", "phone", "city", "avatar")
+        read_only_fields = fields
 
 
 class UserProfileSerializer(UserSerializer):

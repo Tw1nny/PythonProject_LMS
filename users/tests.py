@@ -1,7 +1,18 @@
+"""
+Тесты приложения users: модель, регистрация, JWT-авторизация,
+профиль (свой/чужой), платежи.
+"""
+
 from django.contrib.auth.models import AbstractBaseUser
 from rest_framework.test import APITestCase
 
 from users.models import User
+
+PASSWORD = "Str0ng-Pass-2026"
+
+
+def create_user(email, password=PASSWORD, **extra):
+    return User.objects.create_user(email, password, **extra)
 
 
 class UserModelTests(APITestCase):
@@ -11,14 +22,68 @@ class UserModelTests(APITestCase):
         fields = {f.name for f in User._meta.get_fields()}
         self.assertTrue({"phone", "city", "avatar", "first_name", "last_name", "is_active"} <= fields)
         self.assertNotIn("username", fields)
-        user = User.objects.create_user("Student@Example.com", "Str0ng-Pass-2026")
+        user = create_user("Student@Example.com")
         self.assertEqual(user.email, "student@example.com")
-        self.assertTrue(self.client.login(email="student@example.com", password="Str0ng-Pass-2026"))
+
+
+class RegisterAPITests(APITestCase):
+    def test_register(self):
+        r = self.client.post("/users/register/", {"email": "new@example.com", "password": PASSWORD})
+        self.assertEqual(r.status_code, 201, r.json())
+        user = User.objects.get(email="new@example.com")
+        self.assertNotEqual(user.password, PASSWORD)  # пароль хешируется
+        self.assertNotIn("password", r.json())  # и не возвращается в ответе
+
+    def test_register_duplicate_email(self):
+        create_user("dup@example.com")
+        r = self.client.post("/users/register/", {"email": "dup@example.com", "password": PASSWORD})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("email", r.json())
+
+    def test_register_short_password(self):
+        r = self.client.post("/users/register/", {"email": "short@example.com", "password": "123"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("password", r.json())
+
+
+class JWTAuthTests(APITestCase):
+    def setUp(self):
+        self.user = create_user("student@example.com")
+
+    def test_login_returns_token_pair(self):
+        r = self.client.post("/users/login/", {"email": "student@example.com", "password": PASSWORD})
+        self.assertEqual(r.status_code, 200, r.json())
+        self.assertIn("access", r.json())
+        self.assertIn("refresh", r.json())
+
+    def test_access_token_authorizes_requests(self):
+        token = self.client.post("/users/login/", {"email": "student@example.com", "password": PASSWORD}).json()["access"]
+        r = self.client.get("/users/", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(r.status_code, 200)
+
+    def test_refresh_token(self):
+        refresh = self.client.post("/users/login/", {"email": "student@example.com", "password": PASSWORD}).json()["refresh"]
+        r = self.client.post("/users/token/refresh/", {"refresh": refresh})
+        self.assertEqual(r.status_code, 200, r.json())
+        self.assertIn("access", r.json())
+
+    def test_login_wrong_password(self):
+        r = self.client.post("/users/login/", {"email": "student@example.com", "password": "wrong-pass"})
+        self.assertEqual(r.status_code, 401)
+
+    def test_anonymous_rejected_everywhere_except_auth(self):
+        self.assertEqual(self.client.get("/users/").status_code, 401)
+        self.assertEqual(self.client.get(f"/users/{self.user.pk}/").status_code, 401)
+        self.assertEqual(self.client.get("/users/payments/").status_code, 401)
+        self.assertEqual(self.client.get("/courses/").status_code, 401)
+        self.assertEqual(self.client.get("/lessons/").status_code, 401)
 
 
 class UserProfileAPITests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user("student@example.com", "Str0ng-Pass-2026")
+        self.user = create_user("student@example.com", first_name="Иван", last_name="Иванов")
+        self.other = create_user("other@example.com")
+        self.client.force_authenticate(self.user)
 
     def test_list_and_retrieve(self):
         self.assertEqual(self.client.get("/users/").status_code, 200)
@@ -26,11 +91,38 @@ class UserProfileAPITests(APITestCase):
         self.assertEqual(r.json()["email"], "student@example.com")
         self.assertNotIn("password", r.json())
 
-    def test_update_profile(self):
+    def test_own_profile_has_last_name_and_payments(self):
+        data = self.client.get(f"/users/{self.user.pk}/").json()
+        self.assertEqual(data["last_name"], "Иванов")
+        self.assertIn("payments", data)
+
+    def test_foreign_profile_hides_last_name_and_payments(self):
+        data = self.client.get(f"/users/{self.other.pk}/").json()
+        self.assertNotIn("last_name", data)
+        self.assertNotIn("payments", data)
+        self.assertEqual(data["email"], "other@example.com")
+
+    def test_update_own_profile(self):
         r = self.client.patch(f"/users/{self.user.pk}/", {"phone": "+7 999 123-45-67", "city": "Москва"})
         self.assertEqual(r.status_code, 200, r.json())
         self.user.refresh_from_db()
         self.assertEqual(self.user.city, "Москва")
+
+    def test_update_foreign_profile_forbidden(self):
+        r = self.client.patch(f"/users/{self.other.pk}/", {"city": "Владивосток"})
+        self.assertEqual(r.status_code, 403)
+        self.other.refresh_from_db()
+        self.assertNotEqual(self.other.city, "Владивосток")
+
+    def test_delete_own_profile(self):
+        r = self.client.delete(f"/users/{self.user.pk}/")
+        self.assertEqual(r.status_code, 204)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_delete_foreign_profile_forbidden(self):
+        r = self.client.delete(f"/users/{self.other.pk}/")
+        self.assertEqual(r.status_code, 403)
+        self.assertTrue(User.objects.filter(pk=self.other.pk).exists())
 
     def test_cannot_change_password_or_rights(self):
         old_hash = self.user.password
@@ -42,6 +134,9 @@ class UserProfileAPITests(APITestCase):
 
 class PaymentTests(APITestCase):
     fixtures = ["users", "materials", "payments"]
+
+    def setUp(self):
+        self.client.force_authenticate(User.objects.get(pk=101))
 
     def ids(self, query=""):
         r = self.client.get(f"/users/payments/{query}")
