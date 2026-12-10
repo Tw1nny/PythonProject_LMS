@@ -743,6 +743,49 @@
           }
         }
       ]
+    },
+    {
+      "name": "Подписки и пагинация",
+      "item": [
+        {
+          "name": "Подписаться / отписаться (переключатель)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/subscriptions/",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course\": 101\n}"
+            }
+          }
+        },
+        {
+          "name": "Уроки — страница 1 (page_size=5)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/lessons/?page_size=5&page=1"
+          }
+        },
+        {
+          "name": "Уроки — страница 2 (page_size=5)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/lessons/?page_size=5&page=2"
+          }
+        },
+        {
+          "name": "Курсы — страница 1",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/courses/?page=1"
+          }
+        }
+      ]
     }
   ],
   "auth": {

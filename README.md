@@ -18,6 +18,8 @@ PythonProject_LMS/
 │   ├── permissions.py  # IsModer, IsOwner, IsSelf
 │   └── fixtures/    # users.json, payments.json, groups.json (группа «Модераторы»)
 ├── materials/       # курсы и уроки: модели, сериализаторы, CRUD
+│   ├── validators.py   # проверка ссылок: только youtube.com
+│   ├── paginators.py   # пагинация списков курсов и уроков
 │   └── fixtures/    # materials.json — курсы и уроки
 ├── docs/
 │   └── LMS.postman_collection.json   # готовая коллекция запросов для Postman
@@ -31,9 +33,14 @@ PythonProject_LMS/
   все поля обычного пользователя, вход по email (`USERNAME_FIELD = "email"`),
   плюс телефон, город и аватарка.
 - **Course** (`materials`) — название, превью (картинка), описание, владелец.
-- **Lesson** (`materials`) — название, описание, превью (картинка), ссылка на видео,
+  В ответе курса есть признак `is_subscribed` — подписан ли текущий
+  пользователь на обновления курса.
+- **Lesson** (`materials`) — название, описание, превью (картинка), ссылка на видео
+  (только youtube.com — проверяется валидатором `validate_youtube_url`),
   курс (`ForeignKey`: в одном курсе много уроков, при удалении курса удаляются
   и его уроки) и владелец.
+- **Subscription** (`materials`) — подписка пользователя на обновления курса:
+  пользователь + курс, пара уникальна (UniqueConstraint).
 - **Payment** (`users`) — платёж: пользователь, дата оплаты, оплаченный курс
   или отдельно оплаченный урок (ссылки на модели), сумма, способ оплаты
   (наличные или перевод на счёт). В одном платеже — либо курс, либо урок.
@@ -98,9 +105,9 @@ PythonProject_LMS/
 
 | Метод | Адрес | Действие |
 |---|---|---|
-| GET | `/courses/` | список курсов |
+| GET | `/courses/` | список курсов (пагинация) |
 | POST | `/courses/` | создать курс |
-| GET | `/courses/<id>/` | получить курс с количеством уроков (`lessons_count`) и списком уроков (`lessons`) |
+| GET | `/courses/<id>/` | курс с уроками (`lessons_count`, `lessons`) и признаком подписки (`is_subscribed`) |
 | PUT / PATCH | `/courses/<id>/` | изменить курс |
 | DELETE | `/courses/<id>/` | удалить курс |
 
@@ -108,11 +115,24 @@ PythonProject_LMS/
 
 | Метод | Адрес | Класс |
 |---|---|---|
-| GET | `/lessons/` | `LessonListAPIView` |
+| GET | `/lessons/` | `LessonListAPIView` (пагинация) |
 | POST | `/lessons/create/` | `LessonCreateAPIView` |
 | GET | `/lessons/<id>/` | `LessonRetrieveAPIView` |
 | PUT / PATCH | `/lessons/<id>/update/` | `LessonUpdateAPIView` |
 | DELETE | `/lessons/<id>/delete/` | `LessonDestroyAPIView` |
+
+Поле `video_url` урока принимает только ссылки на youtube.com
+(валидатор `validate_youtube_url` в `materials/validators.py`).
+
+Списки курсов и уроков выводятся постранично: по умолчанию 10 элементов,
+размер страницы меняется параметром `?page_size=` (максимум 50),
+страница — `?page=` (`materials/paginators.py` → `MaterialsPagination`).
+
+### Подписка на курс (`SubscriptionAPIView`)
+
+| Метод | Адрес | Действие |
+|---|---|---|
+| POST | `/subscriptions/` | `{"course": <id>}` — если подписки нет, создаётся; если есть — удаляется. Ответ: `{"message": "подписка добавлена"}` или `{"message": "подписка удалена"}` |
 
 ### Профиль пользователя — Generic-классы
 
@@ -139,7 +159,7 @@ PythonProject_LMS/
 ## Проверка в Postman
 
 Импортируйте `docs/LMS.postman_collection.json` (File → Import). В коллекции
-30 запросов по всем эндпоинтам; адрес сервера задаётся переменной `base_url`
+34 запроса по всем эндпоинтам; адрес сервера задаётся переменной `base_url`
 (по умолчанию `http://127.0.0.1:8000`).
 
 Сначала выполните запрос «Вход» из папки «Авторизация (JWT)» — токен
@@ -154,11 +174,17 @@ PythonProject_LMS/
 python manage.py test
 ```
 
-46 тестов: модель пользователя, регистрация (включая дубликат email и короткий
-пароль), вход и обновление JWT, доступ анонима (401), профиль свой/чужой,
-удаление аккаунта, CRUD курсов и уроков, права модератора и владельца,
-количество и список уроков курса, модель платежа, фикстуры, сортировка
-и все фильтры платежей.
+59 тестов: модель пользователя, регистрация, JWT, профиль свой/чужой,
+CRUD курсов и уроков, валидация ссылок на видео, подписка (создание,
+удаление, уникальность, признак `is_subscribed`), пагинация списков,
+права анонима, владельца и модератора, платежи и фикстуры.
+
+Покрытие измеряется coverage, отчёт — в `coverage.txt`:
+
+```bash
+coverage run --source=materials,users,config manage.py test
+coverage report > coverage.txt
+```
 
 ## Соответствие критериям
 
@@ -189,3 +215,10 @@ python manage.py test
 | Владелец заполняется авторизованным пользователем | `perform_create()` в `CourseViewSet` и `LessonCreateAPIView` |
 | Работа только со своими объектами | `users/permissions.py` → `IsOwner`, фильтрация в `get_queryset()` |
 | Доп.: чужой профиль без фамилии и платежей | `users/serializers.py` → `UserPublicSerializer`, `users/views.py` → `UserProfileAPIView.get_serializer_class()` |
+| Валидация ссылок: только youtube.com | `materials/validators.py` → `validate_youtube_url`, подключён к полю `video_url` в `LessonSerializer` |
+| Модель подписки, уникальность пары пользователь+курс | `materials/models.py` → `Subscription` (`UniqueConstraint`) |
+| Эндпоинт подписки: создание/удаление с сообщением | `materials/views.py` → `SubscriptionAPIView`, маршрут `subscriptions/` |
+| Признак подписки в данных курса | `materials/serializers.py` → `CourseSerializer.get_is_subscribed` |
+| Пагинация курсов и уроков | `materials/paginators.py` → `MaterialsPagination` (`page_size`, `page_size_query_param`, `max_page_size`), `pagination_class` в контроллерах |
+| Тесты CRUD уроков, подписки, доступов всех групп | `materials/tests.py`, `users/tests.py` (`force_authenticate`) |
+| Отчёт о покрытии | `coverage.txt` |

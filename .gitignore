@@ -21,3 +21,6 @@ media/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Отчёты coverage (данные, не отчёт)
+.coverage
