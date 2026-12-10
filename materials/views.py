@@ -17,18 +17,33 @@ CRUD учебных материалов.
 
 from rest_framework import generics, viewsets
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from materials.models import Course, Lesson
+from django.db.models import Prefetch
+from django.shortcuts import get_object_or_404
+
+from materials.models import Course, Lesson, Subscription
+from materials.paginators import MaterialsPagination
 from materials.serializers import CourseSerializer, LessonSerializer
 from users.permissions import IsModer, IsOwner
 
 
 class CourseViewSet(viewsets.ModelViewSet):
     serializer_class = CourseSerializer
+    pagination_class = MaterialsPagination
 
     def get_queryset(self):
-        # prefetch_related — уроки всех курсов загружаются одним запросом
-        queryset = Course.objects.prefetch_related("lessons")
+        # prefetch_related — уроки всех курсов и подписки текущего пользователя
+        # загружаются отдельными запросами, без N+1
+        queryset = Course.objects.prefetch_related(
+            "lessons",
+            Prefetch(
+                "subscriptions",
+                queryset=Subscription.objects.filter(user=self.request.user),
+                to_attr="user_subscriptions",
+            ),
+        )
         if self.request.user.groups.filter(name="Модераторы").exists():
             return queryset  # модератор видит все курсы
         return queryset.filter(owner=self.request.user)
@@ -50,6 +65,7 @@ class CourseViewSet(viewsets.ModelViewSet):
 
 class LessonListAPIView(generics.ListAPIView):
     serializer_class = LessonSerializer
+    pagination_class = MaterialsPagination
 
     def get_queryset(self):
         queryset = Lesson.objects.all()
@@ -82,3 +98,25 @@ class LessonDestroyAPIView(generics.DestroyAPIView):
     queryset = Lesson.objects.all()
     # удалять урок может только его владелец, модератору удаление запрещено
     permission_classes = [IsAuthenticated, ~IsModer, IsOwner]
+
+
+class SubscriptionAPIView(APIView):
+    """
+    Управление подпиской текущего пользователя на курс (POST /subscriptions/).
+
+    Тело запроса: {"course": <id>}. Если подписка есть — удаляется,
+    если нет — создаётся. Ответ: {"message": "подписка добавлена|удалена"}.
+    """
+
+    def post(self, request, *args, **kwargs):
+        user = request.user
+        course = get_object_or_404(Course, pk=request.data.get("course"))
+        subscription = Subscription.objects.filter(user=user, course=course)
+
+        if subscription.exists():
+            subscription.delete()
+            message = "подписка удалена"
+        else:
+            Subscription.objects.create(user=user, course=course)
+            message = "подписка добавлена"
+        return Response({"message": message})
