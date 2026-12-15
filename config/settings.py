@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
     "django_filters",
+    "drf_spectacular",
     # Приложения проекта
     "users.apps.UsersConfig",
     "materials.apps.MaterialsConfig",
@@ -107,6 +108,16 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    # Схема OpenAPI для документации (drf-spectacular)
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# --- Документация API (drf-spectacular) ---
+SPECTACULAR_SETTINGS = {
+    "TITLE": "LMS API",
+    "DESCRIPTION": "Бэкенд платформы онлайн-обучения: курсы, уроки, подписки, "
+    "пользователи, платежи (в том числе оплата курсов через Stripe).",
+    "VERSION": "1.0.0",
 }
 
 # Сроки жизни JWT-токенов
@@ -114,3 +125,10 @@ SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
 }
+
+# --- Stripe ---
+# Секретный ключ из тестового режима https://dashboard.stripe.com/test/apikeys
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
+# Куда Stripe вернёт пользователя после оплаты или отмены
+STRIPE_SUCCESS_URL = os.getenv("STRIPE_SUCCESS_URL", "http://127.0.0.1:8000/payment/success/")
+STRIPE_CANCEL_URL = os.getenv("STRIPE_CANCEL_URL", "http://127.0.0.1:8000/payment/cancel/")

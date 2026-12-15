@@ -66,11 +66,22 @@ class User(AbstractUser):
 
 
 class Payment(models.Model):
-    """Платёж: оплачивается либо курс целиком, либо отдельный урок."""
+    """Платёж: оплачивается либо курс целиком, либо отдельный урок.
+
+    При оплате курса через Stripe сохраняются id продукта, цены и сессии,
+    ссылка на оплату и статус (синхронизируется со Stripe по запросу).
+    """
 
     class PaymentMethod(models.TextChoices):
         CASH = "cash", "Наличные"
         TRANSFER = "transfer", "Перевод на счёт"
+        STRIPE = "stripe", "Stripe"
+
+    class PaymentStatus(models.TextChoices):
+        PENDING = "pending", "Ожидает оплаты"
+        PAID = "paid", "Оплачен"
+        UNPAID = "unpaid", "Не оплачен"
+        EXPIRED = "expired", "Сессия истекла"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -100,6 +111,17 @@ class Payment(models.Model):
         max_length=10,
         choices=PaymentMethod.choices,
         verbose_name="Способ оплаты",
+    )
+    # --- Данные Stripe ---
+    stripe_product_id = models.CharField(max_length=255, blank=True, verbose_name="ID продукта в Stripe")
+    stripe_price_id = models.CharField(max_length=255, blank=True, verbose_name="ID цены в Stripe")
+    stripe_session_id = models.CharField(max_length=255, blank=True, verbose_name="ID сессии в Stripe")
+    payment_link = models.URLField(blank=True, verbose_name="Ссылка на оплату")
+    payment_status = models.CharField(
+        max_length=10,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.PENDING,
+        verbose_name="Статус платежа",
     )
 
     class Meta:

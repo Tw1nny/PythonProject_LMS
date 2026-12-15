@@ -6,3 +6,5 @@ python-dotenv>=1.0,<2.0
 Pillow>=11.0,<13.0
 djangorestframework-simplejwt>=5.3,<6.0
 coverage>=7.0,<8.0
+drf-spectacular>=0.28,<1.0
+stripe>=10.0,<18.0
