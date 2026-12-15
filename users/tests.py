@@ -154,7 +154,7 @@ class PaymentTests(APITestCase):
         self.assertEqual(f["paid_lesson"].related_model._meta.label, "materials.Lesson")
         self.assertIsInstance(f["payment_date"], models.DateTimeField)
         self.assertIsInstance(f["amount"], models.DecimalField)
-        self.assertEqual(set(dict(Payment.PaymentMethod.choices)), {"cash", "transfer"})
+        self.assertEqual(set(dict(Payment.PaymentMethod.choices)), {"cash", "transfer", "stripe"})
 
     def test_fixtures_loaded(self):
         from users.models import Payment
@@ -208,3 +208,144 @@ class PaymentTests(APITestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             Payment.objects.create(user_id=101, paid_course=Course.objects.get(pk=101),
                                    paid_lesson=Lesson.objects.get(pk=101), amount=1, payment_method="cash")
+
+
+class APIDocumentationTests(APITestCase):
+    """Документация API (drf-spectacular) доступна и содержит эндпоинты."""
+
+    def test_schema_available(self):
+        r = self.client.get("/schema/")
+        self.assertEqual(r.status_code, 200)
+        paths = r.content.decode()
+        for endpoint in ("/courses/", "/lessons/", "/subscriptions/", "/users/login/",
+                         "/users/register/", "/users/payments/create/"):
+            self.assertIn(endpoint, paths)
+
+    def test_swagger_and_redoc_pages(self):
+        self.assertEqual(self.client.get("/swagger/").status_code, 200)
+        self.assertEqual(self.client.get("/redoc/").status_code, 200)
+
+
+class StripePaymentTests(APITestCase):
+    """Оплата курса через Stripe: запросы к API подменяются заглушками."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+
+        from materials.models import Course
+
+        self.user = create_user("buyer@example.com")
+        self.other = create_user("other@example.com")
+        self.course = Course.objects.create(title="Python", owner=self.other)
+        self.client.force_authenticate(self.user)
+        self.session = SimpleNamespace(
+            id="cs_test_123",
+            url="https://checkout.stripe.com/pay/cs_test_123",
+            status="open",
+            payment_status="unpaid",
+        )
+
+    def mock_stripe(self, mock_product, mock_price, mock_session):
+        from types import SimpleNamespace
+
+        mock_product.return_value = SimpleNamespace(id="prod_123")
+        mock_price.return_value = SimpleNamespace(id="price_123")
+        mock_session.return_value = self.session
+
+    from unittest.mock import patch
+
+    @patch("users.services.stripe.checkout.Session.create")
+    @patch("users.services.stripe.Price.create")
+    @patch("users.services.stripe.Product.create")
+    def test_create_payment(self, mock_product, mock_price, mock_session):
+        self.mock_stripe(mock_product, mock_price, mock_session)
+        r = self.client.post("/users/payments/create/", {"course": self.course.pk, "amount": "1990.00"})
+        self.assertEqual(r.status_code, 201, r.json())
+        self.assertEqual(r.json()["payment_link"], self.session.url)
+        self.assertEqual(r.json()["stripe_session_id"], "cs_test_123")
+
+        from users.models import Payment
+
+        payment = Payment.objects.get(user=self.user, paid_course=self.course)
+        # сумма ушла в Stripe в копейках (× 100)
+        self.assertEqual(mock_price.call_args.kwargs["unit_amount"], 199000)
+        self.assertEqual(mock_price.call_args.kwargs["currency"], "rub")
+        self.assertEqual(mock_session.call_args.kwargs["line_items"], [{"price": "price_123", "quantity": 1}])
+        self.assertEqual(payment.stripe_product_id, "prod_123")
+        self.assertEqual(payment.stripe_price_id, "price_123")
+        self.assertEqual(payment.payment_method, "stripe")
+        self.assertEqual(payment.payment_status, "pending")
+
+    @patch("users.services.stripe.checkout.Session.create")
+    @patch("users.services.stripe.Price.create")
+    @patch("users.services.stripe.Product.create")
+    def test_stripe_error_returns_502_and_rolls_back(self, mock_product, mock_price, mock_session):
+        from users import services
+
+        mock_product.side_effect = services.StripeError("Stripe: карта отклонена")
+        r = self.client.post("/users/payments/create/", {"course": self.course.pk, "amount": "100.00"})
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("карта отклонена", str(r.json()))
+
+        from users.models import Payment
+
+        self.assertFalse(Payment.objects.exists())  # платёж не остался висеть без ссылки
+
+    def test_validation(self):
+        self.assertEqual(self.client.post("/users/payments/create/",
+                                          {"course": self.course.pk, "amount": "0"}).status_code, 400)
+        self.assertEqual(self.client.post("/users/payments/create/",
+                                          {"course": 9999, "amount": "100"}).status_code, 400)
+        self.assertEqual(self.client.post("/users/payments/create/",
+                                          {"amount": "100"}).status_code, 400)
+
+    @patch("users.services.stripe.checkout.Session.retrieve")
+    def test_payment_status_sync(self, mock_retrieve):
+        from types import SimpleNamespace
+
+        from users.models import Payment
+
+        payment = Payment.objects.create(
+            user=self.user, paid_course=self.course, amount=100, payment_method="stripe",
+            stripe_session_id="cs_test_123",
+        )
+        mock_retrieve.return_value = SimpleNamespace(status="complete", payment_status="paid")
+        r = self.client.get(f"/users/payments/{payment.pk}/status/")
+        self.assertEqual(r.status_code, 200, r.json())
+        self.assertEqual(r.json()["payment_status"], "paid")
+        payment.refresh_from_db()
+        self.assertEqual(payment.payment_status, "paid")
+        self.assertEqual(mock_retrieve.call_args.kwargs["id"], "cs_test_123")
+
+    @patch("users.services.stripe.checkout.Session.retrieve")
+    def test_expired_session_status(self, mock_retrieve):
+        from types import SimpleNamespace
+
+        from users.models import Payment
+
+        payment = Payment.objects.create(
+            user=self.user, paid_course=self.course, amount=100, payment_method="stripe",
+            stripe_session_id="cs_test_123",
+        )
+        mock_retrieve.return_value = SimpleNamespace(status="expired", payment_status="unpaid")
+        r = self.client.get(f"/users/payments/{payment.pk}/status/")
+        self.assertEqual(r.json()["payment_status"], "expired")
+
+    def test_status_without_session_and_foreign_payment(self):
+        from users.models import Payment
+
+        cash_payment = Payment.objects.create(
+            user=self.user, paid_course=self.course, amount=100, payment_method="cash",
+        )
+        self.assertEqual(self.client.get(f"/users/payments/{cash_payment.pk}/status/").status_code, 400)
+
+        foreign = Payment.objects.create(
+            user=self.other, paid_course=self.course, amount=100, payment_method="stripe",
+            stripe_session_id="cs_test_999",
+        )
+        self.assertEqual(self.client.get(f"/users/payments/{foreign.pk}/status/").status_code, 404)
+
+    def test_anonymous_cannot_pay(self):
+        self.client.force_authenticate(user=None)
+        r = self.client.post("/users/payments/create/", {"course": self.course.pk, "amount": "100"})
+        self.assertEqual(r.status_code, 401)

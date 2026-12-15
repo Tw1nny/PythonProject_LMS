@@ -90,3 +90,29 @@ class UserProfileSerializer(UserSerializer):
 
     class Meta(UserSerializer.Meta):
         fields = UserSerializer.Meta.fields + ("payments",)
+
+
+class PaymentCreateSerializer(serializers.ModelSerializer):
+    """Создание платежа за курс через Stripe: курс и сумма в рублях.
+
+    В ответе — платёж со ссылкой на оплату и id сессии Stripe."""
+
+    course = serializers.PrimaryKeyRelatedField(
+        queryset=Course.objects.all(), source="paid_course", label="Курс"
+    )
+
+    class Meta:
+        model = Payment
+        fields = ("id", "course", "amount", "payment_link", "stripe_session_id", "payment_status")
+        read_only_fields = ("id", "payment_link", "stripe_session_id", "payment_status")
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Сумма оплаты должна быть больше нуля.")
+        return value
+
+
+class PaymentStatusSerializer(serializers.Serializer):
+    """Статус платежа, полученный из Stripe."""
+
+    payment_status = serializers.CharField()

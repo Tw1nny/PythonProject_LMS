@@ -1,3 +1,4 @@
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from materials.models import Course, Lesson
@@ -26,9 +27,11 @@ class CourseSerializer(serializers.ModelSerializer):
         fields = ("id", "title", "preview", "description", "owner", "lessons_count", "lessons", "is_subscribed")
         read_only_fields = ("owner",)
 
+    @extend_schema_field(serializers.IntegerField)
     def get_lessons_count(self, course):
         return course.lessons.count()
 
+    @extend_schema_field(serializers.BooleanField)
     def get_is_subscribed(self, course):
         # При выборке через CourseViewSet подписки пользователя уже
         # загружены prefetch'ем (to_attr="user_subscriptions") — без лишних запросов.
@@ -39,3 +42,15 @@ class CourseSerializer(serializers.ModelSerializer):
         if not user.is_authenticated:
             return False
         return course.subscriptions.filter(user=user).exists()
+
+
+class SubscriptionRequestSerializer(serializers.Serializer):
+    """Тело запроса на переключение подписки: id курса."""
+
+    course = serializers.IntegerField(label="Курс")
+
+
+class SubscriptionResponseSerializer(serializers.Serializer):
+    """Ответ переключателя подписки: «подписка добавлена» или «подписка удалена»."""
+
+    message = serializers.CharField()

@@ -7,7 +7,33 @@ SPA-бэкенд на Django REST framework: сервер отдаёт клие�
 
 ## Стек
 
-Python 3.13, Django 5.2, Django REST framework, Simple JWT, django-filter, PostgreSQL, Pillow.
+Python 3.13, Django 5.2, Django REST framework, Simple JWT, django-filter,
+drf-spectacular, Stripe, PostgreSQL, Pillow.
+
+## Документация API
+
+Документация генерируется drf-spectacular и доступна после запуска сервера:
+
+- Swagger UI — http://127.0.0.1:8000/swagger/
+- ReDoc — http://127.0.0.1:8000/redoc/
+- Схема OpenAPI — http://127.0.0.1:8000/schema/
+
+## Оплата курсов через Stripe
+
+`POST /users/payments/create/` с телом `{"course": <id>, "amount": "1990.00"}`
+создаёт в Stripe продукт (по названию курса), цену (сумма × 100 — в копейках)
+и Checkout-сессию, а в ответе возвращает платёж со ссылкой на оплату
+(`payment_link`). Все id (`stripe_product_id`, `stripe_price_id`,
+`stripe_session_id`) сохраняются в платеже.
+
+`GET /users/payments/<id>/status/` запрашивает сессию в Stripe и обновляет
+статус платежа (`pending` → `paid` / `unpaid` / `expired`). Статус можно
+проверять только по своим платежам.
+
+Для работы нужен тестовый ключ Stripe в `.env` (`STRIPE_SECRET_KEY`,
+https://dashboard.stripe.com/test/apikeys). Оплата проверяется тестовыми
+картами из документации Stripe (например, `4242 4242 4242 4242`).
+Запросы к Stripe — в `users/services.py`.
 
 ## Структура
 
@@ -16,6 +42,7 @@ PythonProject_LMS/
 ├── config/          # настройки (DRF, JWT-авторизация в REST_FRAMEWORK), корневые URL
 ├── users/           # пользователь: вход по email, регистрация, профиль, платежи
 │   ├── permissions.py  # IsModer, IsOwner, IsSelf
+│   ├── services.py     # запросы к Stripe: продукт, цена, сессия, статус
 │   └── fixtures/    # users.json, payments.json, groups.json (группа «Модераторы»)
 ├── materials/       # курсы и уроки: модели, сериализаторы, CRUD
 │   ├── validators.py   # проверка ссылок: только youtube.com
@@ -145,6 +172,13 @@ PythonProject_LMS/
 
 Пароль и права пользователя через этот эндпоинт не меняются.
 
+### Оплата через Stripe
+
+| Метод | Адрес | Действие |
+|---|---|---|
+| POST | `/users/payments/create/` | оплатить курс: `{"course": <id>, "amount": "1990.00"}` → платёж со ссылкой на оплату |
+| GET | `/users/payments/<id>/status/` | проверить статус платежа в Stripe и обновить его в базе |
+
 ### Платежи — список с фильтрацией (`PaymentListAPIView`)
 
 `GET /users/payments/` — параметры можно сочетать:
@@ -159,7 +193,7 @@ PythonProject_LMS/
 ## Проверка в Postman
 
 Импортируйте `docs/LMS.postman_collection.json` (File → Import). В коллекции
-34 запроса по всем эндпоинтам; адрес сервера задаётся переменной `base_url`
+38 запросов по всем эндпоинтам; адрес сервера задаётся переменной `base_url`
 (по умолчанию `http://127.0.0.1:8000`).
 
 Сначала выполните запрос «Вход» из папки «Авторизация (JWT)» — токен
@@ -174,10 +208,12 @@ PythonProject_LMS/
 python manage.py test
 ```
 
-59 тестов: модель пользователя, регистрация, JWT, профиль свой/чужой,
-CRUD курсов и уроков, валидация ссылок на видео, подписка (создание,
-удаление, уникальность, признак `is_subscribed`), пагинация списков,
-права анонима, владельца и модератора, платежи и фикстуры.
+68 тестов: модель пользователя, регистрация, JWT, профиль свой/чужой,
+CRUD курсов и уроков, валидация ссылок на видео, подписка, пагинация,
+права анонима, владельца и модератора, платежи и фикстуры, документация
+API, оплата через Stripe (запросы к Stripe подменяются заглушками):
+создание платежа со ссылкой, сумма в копейках, откат при ошибке Stripe,
+синхронизация статуса.
 
 Покрытие измеряется coverage, отчёт — в `coverage.txt`:
 
@@ -222,3 +258,7 @@ coverage report > coverage.txt
 | Пагинация курсов и уроков | `materials/paginators.py` → `MaterialsPagination` (`page_size`, `page_size_query_param`, `max_page_size`), `pagination_class` в контроллерах |
 | Тесты CRUD уроков, подписки, доступов всех групп | `materials/tests.py`, `users/tests.py` (`force_authenticate`) |
 | Отчёт о покрытии | `coverage.txt` |
+| Документация API | drf-spectacular: `config/urls.py` → `/swagger/`, `/redoc/`, `/schema/`; ручные описания — `@extend_schema` в `SubscriptionAPIView`, `PaymentStatusAPIView` |
+| Оплата курса через Stripe | `users/services.py` (продукт → цена в копейках → сессия), `users/views.py` → `PaymentCreateAPIView` |
+| ID и ссылка сохранены в платеже | `users/models.py` → `stripe_product_id`, `stripe_price_id`, `stripe_session_id`, `payment_link` |
+| Доп.: статус платежа из Stripe | `users/views.py` → `PaymentStatusAPIView`, `users/services.py` → `retrieve_session` |

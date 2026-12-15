@@ -786,6 +786,55 @@
           }
         }
       ]
+    },
+    {
+      "name": "Документация и оплата (Stripe)",
+      "item": [
+        {
+          "name": "Swagger UI",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/swagger/",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Схема OpenAPI",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/schema/",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Оплатить курс (создать платёж)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/users/payments/create/",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course\": 101,\n  \"amount\": \"1990.00\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Статус платежа",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/users/payments/101/status/"
+          }
+        }
+      ]
     }
   ],
   "auth": {

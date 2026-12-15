@@ -23,9 +23,16 @@ from rest_framework.views import APIView
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 
+from drf_spectacular.utils import extend_schema
+
 from materials.models import Course, Lesson, Subscription
 from materials.paginators import MaterialsPagination
-from materials.serializers import CourseSerializer, LessonSerializer
+from materials.serializers import (
+    CourseSerializer,
+    LessonSerializer,
+    SubscriptionRequestSerializer,
+    SubscriptionResponseSerializer,
+)
 from users.permissions import IsModer, IsOwner
 
 
@@ -36,17 +43,20 @@ class CourseViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         # prefetch_related — уроки всех курсов и подписки текущего пользователя
         # загружаются отдельными запросами, без N+1
+        user = self.request.user
+        if not user.is_authenticated:
+            return Course.objects.none()  # анонимы сюда не попадают; ветка для генерации схемы
         queryset = Course.objects.prefetch_related(
             "lessons",
             Prefetch(
                 "subscriptions",
-                queryset=Subscription.objects.filter(user=self.request.user),
+                queryset=Subscription.objects.filter(user=user),
                 to_attr="user_subscriptions",
             ),
         )
-        if self.request.user.groups.filter(name="Модераторы").exists():
+        if user.groups.filter(name="Модераторы").exists():
             return queryset  # модератор видит все курсы
-        return queryset.filter(owner=self.request.user)
+        return queryset.filter(owner=user)
 
     def get_permissions(self):
         if self.action == "create":
@@ -68,10 +78,13 @@ class LessonListAPIView(generics.ListAPIView):
     pagination_class = MaterialsPagination
 
     def get_queryset(self):
+        user = self.request.user
+        if not user.is_authenticated:
+            return Lesson.objects.none()  # анонимы сюда не попадают; ветка для генерации схемы
         queryset = Lesson.objects.all()
-        if self.request.user.groups.filter(name="Модераторы").exists():
+        if user.groups.filter(name="Модераторы").exists():
             return queryset  # модератор видит все уроки
-        return queryset.filter(owner=self.request.user)
+        return queryset.filter(owner=user)
 
 
 class LessonCreateAPIView(generics.CreateAPIView):
@@ -96,6 +109,7 @@ class LessonUpdateAPIView(generics.UpdateAPIView):
 
 class LessonDestroyAPIView(generics.DestroyAPIView):
     queryset = Lesson.objects.all()
+    serializer_class = LessonSerializer  # используется только для документации
     # удалять урок может только его владелец, модератору удаление запрещено
     permission_classes = [IsAuthenticated, ~IsModer, IsOwner]
 
@@ -108,9 +122,12 @@ class SubscriptionAPIView(APIView):
     если нет — создаётся. Ответ: {"message": "подписка добавлена|удалена"}.
     """
 
+    @extend_schema(request=SubscriptionRequestSerializer, responses={200: SubscriptionResponseSerializer})
     def post(self, request, *args, **kwargs):
+        serializer = SubscriptionRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         user = request.user
-        course = get_object_or_404(Course, pk=request.data.get("course"))
+        course = get_object_or_404(Course, pk=serializer.validated_data["course"])
         subscription = Subscription.objects.filter(user=user, course=course)
 
         if subscription.exists():
