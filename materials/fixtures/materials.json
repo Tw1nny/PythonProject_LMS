@@ -5,7 +5,8 @@
     "fields": {
       "title": "Python для начинающих",
       "preview": "",
-      "description": "Основы языка: переменные, циклы, функции."
+      "description": "Основы языка: переменные, циклы, функции.",
+      "updated_at": "2026-12-01T12:00:00+03:00"
     }
   },
   {
@@ -14,7 +15,8 @@
     "fields": {
       "title": "Django REST framework",
       "preview": "",
-      "description": "Создание API для SPA-приложений."
+      "description": "Создание API для SPA-приложений.",
+      "updated_at": "2026-12-01T12:00:00+03:00"
     }
   },
   {

@@ -24,8 +24,9 @@ class CourseSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Course
-        fields = ("id", "title", "preview", "description", "owner", "lessons_count", "lessons", "is_subscribed")
-        read_only_fields = ("owner",)
+        fields = ("id", "title", "preview", "description", "owner", "updated_at",
+                  "lessons_count", "lessons", "is_subscribed")
+        read_only_fields = ("owner", "updated_at")
 
     @extend_schema_field(serializers.IntegerField)
     def get_lessons_count(self, course):

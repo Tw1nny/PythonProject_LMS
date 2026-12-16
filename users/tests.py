@@ -3,6 +3,8 @@
 профиль (свой/чужой), платежи.
 """
 
+from datetime import timedelta
+
 from django.contrib.auth.models import AbstractBaseUser
 from rest_framework.test import APITestCase
 
@@ -349,3 +351,63 @@ class StripePaymentTests(APITestCase):
         self.client.force_authenticate(user=None)
         r = self.client.post("/users/payments/create/", {"course": self.course.pk, "amount": "100"})
         self.assertEqual(r.status_code, 401)
+
+
+class CeleryConfigTests(APITestCase):
+    """Настройки Celery: таймзона совпадает с проектом, задача в расписании."""
+
+    def test_celery_settings(self):
+        from django.conf import settings
+
+        self.assertEqual(settings.CELERY_TIMEZONE, settings.TIME_ZONE)
+        self.assertIn("block_inactive_users", settings.CELERY_BEAT_SCHEDULE)
+        entry = settings.CELERY_BEAT_SCHEDULE["block_inactive_users"]
+        self.assertEqual(entry["task"], "users.tasks.block_inactive_users")
+        self.assertTrue(settings.CELERY_BROKER_URL)
+
+    def test_celery_app_loads_tasks(self):
+        from config.celery import app
+
+        self.assertIn("users.tasks.block_inactive_users", app.tasks)
+        self.assertIn("materials.tasks.send_course_update_notification", app.tasks)
+
+
+class BlockInactiveUsersTaskTests(APITestCase):
+    """Периодическая задача: блокирует только неактивных больше месяца."""
+
+    def test_blocks_only_inactive_users(self):
+        from django.utils import timezone as tz
+
+        from users.tasks import block_inactive_users
+
+        old_user = create_user("old@example.com")
+        User.objects.filter(pk=old_user.pk).update(last_login=tz.now() - timedelta(days=31))
+        recent_user = create_user("recent@example.com")
+        User.objects.filter(pk=recent_user.pk).update(last_login=tz.now() - timedelta(days=1))
+        never_logged_in = create_user("never@example.com")  # last_login=None — не трогаем
+
+        blocked = block_inactive_users()
+        self.assertEqual(blocked, 1)
+
+        old_user.refresh_from_db()
+        recent_user.refresh_from_db()
+        never_logged_in.refresh_from_db()
+        self.assertFalse(old_user.is_active)
+        self.assertTrue(recent_user.is_active)
+        self.assertTrue(never_logged_in.is_active)
+
+    def test_batch_update_single_query(self):
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        from django.utils import timezone as tz
+
+        from users.tasks import block_inactive_users
+
+        for i in range(3):
+            user = create_user(f"old{i}@example.com")
+            User.objects.filter(pk=user.pk).update(last_login=tz.now() - timedelta(days=40))
+
+        with CaptureQueriesContext(connection) as ctx:
+            block_inactive_users()
+        updates = [q for q in ctx.captured_queries if q["sql"].startswith("UPDATE")]
+        self.assertEqual(len(updates), 1)  # один запрос, а не по одному на пользователя

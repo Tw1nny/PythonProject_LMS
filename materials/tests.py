@@ -7,7 +7,11 @@ import io
 import shutil
 import tempfile
 
+from datetime import timedelta
+from unittest.mock import patch
+
 from django.contrib.auth.models import Group
+from django.utils import timezone
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from PIL import Image
@@ -356,3 +360,66 @@ class PaginationTests(APITestCase):
         self.assertEqual(len(data["results"]), 10)
         page2 = self.client.get("/courses/?page=2").json()
         self.assertEqual(len(page2["results"]), 2)
+
+
+class CourseUpdateNotificationTests(APITestCase):
+    """Письмо подписчикам при обновлении курса — только если курс
+    не обновлялся больше 4 часов, и строго после сохранения."""
+
+    def setUp(self):
+        self.owner = create_user("owner@example.com")
+        self.subscriber = create_user("sub@example.com")
+        self.course = Course.objects.create(title="Python", owner=self.owner)
+        Subscription.objects.create(user=self.subscriber, course=self.course)
+        self.client.force_authenticate(self.owner)
+
+    @patch("materials.views.send_course_update_notification.delay")
+    def test_notification_sent_when_course_stale(self, mock_delay):
+        Course.objects.filter(pk=self.course.pk).update(
+            updated_at=timezone.now() - timedelta(hours=5)
+        )
+        r = self.client.patch(f"/courses/{self.course.pk}/", {"title": "Python 2"})
+        self.assertEqual(r.status_code, 200, r.json())
+        mock_delay.assert_called_once_with(self.course.pk)
+
+    @patch("materials.views.send_course_update_notification.delay")
+    def test_no_notification_when_recently_updated(self, mock_delay):
+        r = self.client.patch(f"/courses/{self.course.pk}/", {"title": "Python 2"})
+        self.assertEqual(r.status_code, 200, r.json())
+        mock_delay.assert_not_called()
+
+
+class SendCourseUpdateNotificationTaskTests(APITestCase):
+    """Сама задача рассылки: письма уходят только подписчикам курса."""
+
+    def setUp(self):
+        self.owner = create_user("owner@example.com")
+        self.sub1 = create_user("sub1@example.com")
+        self.sub2 = create_user("sub2@example.com")
+        self.outsider = create_user("outsider@example.com")
+        self.course = Course.objects.create(title="Python", owner=self.owner)
+        Subscription.objects.create(user=self.sub1, course=self.course)
+        Subscription.objects.create(user=self.sub2, course=self.course)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_task_sends_emails_to_subscribers(self):
+        from django.core import mail
+
+        from materials.tasks import send_course_update_notification
+
+        sent = send_course_update_notification(self.course.pk)
+        self.assertEqual(sent, 2)
+        self.assertEqual(len(mail.outbox), 2)
+        recipients = sorted(msg.to[0] for msg in mail.outbox)
+        self.assertEqual(recipients, ["sub1@example.com", "sub2@example.com"])
+        self.assertIn("Python", mail.outbox[0].subject)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_no_subscribers_no_emails(self):
+        Subscription.objects.all().delete()
+        from django.core import mail
+
+        from materials.tasks import send_course_update_notification
+
+        self.assertEqual(send_course_update_notification(self.course.pk), 0)
+        self.assertEqual(mail.outbox, [])
