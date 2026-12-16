@@ -20,8 +20,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from datetime import timedelta
+
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from drf_spectacular.utils import extend_schema
 
@@ -33,6 +36,7 @@ from materials.serializers import (
     SubscriptionRequestSerializer,
     SubscriptionResponseSerializer,
 )
+from materials.tasks import send_course_update_notification
 from users.permissions import IsModer, IsOwner
 
 
@@ -71,6 +75,14 @@ class CourseViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
+
+    def perform_update(self, serializer):
+        # Уведомляем подписчиков, только если курс не обновлялся больше 4 часов,
+        # и строго после успешного сохранения изменений.
+        should_notify = timezone.now() - self.get_object().updated_at >= timedelta(hours=4)
+        course = serializer.save()
+        if should_notify:
+            send_course_update_notification.delay(course.pk)
 
 
 class LessonListAPIView(generics.ListAPIView):

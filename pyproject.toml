@@ -17,6 +17,8 @@ dependencies = [
     "coverage (>=7.0,<8.0)",
     "drf-spectacular (>=0.28,<1.0)",
     "stripe (>=10.0,<18.0)",
+    "celery (>=5.4,<6.0)",
+    "redis (>=5.0,<7.0)",
 ]
 
 [tool.poetry]

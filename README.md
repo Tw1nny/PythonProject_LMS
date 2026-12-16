@@ -8,7 +8,34 @@ SPA-бэкенд на Django REST framework: сервер отдаёт клие�
 ## Стек
 
 Python 3.13, Django 5.2, Django REST framework, Simple JWT, django-filter,
-drf-spectacular, Stripe, PostgreSQL, Pillow.
+drf-spectacular, Stripe, Celery + Redis, PostgreSQL, Pillow.
+
+## Фоновые задачи (Celery)
+
+Брокер и бэкенд результатов — Redis, адреса в `.env`
+(`CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`). Таймзона Celery совпадает
+с таймзоной проекта (`Europe/Moscow`).
+
+Запуск (после `runserver`, в отдельных терминалах):
+
+```bash
+celery -A config worker --loglevel=info --pool=solo   # Windows: пул solo
+celery -A config beat --loglevel=info
+```
+
+Задачи:
+
+- **`send_course_update_notification`** (`materials/tasks.py`) — письмо
+  подписчикам курса о его обновлении. Вызывается из `CourseViewSet.perform_update`
+  строго после сохранения и только если курс не обновлялся больше 4 часов
+  (проверка по `updated_at` через `timezone.now()`).
+- **`block_inactive_users`** (`users/tasks.py`) — периодическая задача
+  celery-beat (ежедневно в полночь, `CELERY_BEAT_SCHEDULE`): блокирует
+  (`is_active=False`) пользователей, не заходивших больше месяца
+  (по `last_login`). Обновление выполняется одним запросом (batch).
+
+По умолчанию письма печатаются в консоль; для реальной отправки заполните
+блок «Почта» в `.env`.
 
 ## Документация API
 
@@ -208,12 +235,12 @@ PythonProject_LMS/
 python manage.py test
 ```
 
-68 тестов: модель пользователя, регистрация, JWT, профиль свой/чужой,
+76 тестов: модель пользователя, регистрация, JWT, профиль свой/чужой,
 CRUD курсов и уроков, валидация ссылок на видео, подписка, пагинация,
 права анонима, владельца и модератора, платежи и фикстуры, документация
-API, оплата через Stripe (запросы к Stripe подменяются заглушками):
-создание платежа со ссылкой, сумма в копейках, откат при ошибке Stripe,
-синхронизация статуса.
+API, оплата через Stripe (запросы к Stripe подменяются заглушками),
+задачи Celery: рассылка подписчикам (вызов после обновления, порог 4 часа),
+блокировка неактивных пользователей (batch, расписание beat).
 
 Покрытие измеряется coverage, отчёт — в `coverage.txt`:
 
@@ -262,3 +289,9 @@ coverage report > coverage.txt
 | Оплата курса через Stripe | `users/services.py` (продукт → цена в копейках → сессия), `users/views.py` → `PaymentCreateAPIView` |
 | ID и ссылка сохранены в платеже | `users/models.py` → `stripe_product_id`, `stripe_price_id`, `stripe_session_id`, `payment_link` |
 | Доп.: статус платежа из Stripe | `users/views.py` → `PaymentStatusAPIView`, `users/services.py` → `retrieve_session` |
+| Инстанс Celery | `config/celery.py`, `config/__init__.py` |
+| Redis вынесен в .env | `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` в `.env` → `config/settings.py` |
+| Рассылка подписчикам при обновлении курса | `materials/tasks.py` → `send_course_update_notification`, вызов `.delay()` в `CourseViewSet.perform_update` |
+| Доп.: уведомление только если курс не обновлялся > 4 часов | `Course.updated_at` + проверка `timezone.now()` в `perform_update` |
+| Блокировка неактивных (> месяца) пользователей по расписанию | `users/tasks.py` → `block_inactive_users` (batch `update()`), `CELERY_BEAT_SCHEDULE` в `config/settings.py` |
+| Таймзона Celery = таймзоне проекта | `CELERY_TIMEZONE = TIME_ZONE` в `config/settings.py` |
